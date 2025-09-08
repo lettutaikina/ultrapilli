@@ -1,0 +1,12 @@
+[Unit]
+Description=Start pelikello at boot
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/uppopallo
+User=uppopallo
+ExecStart=/home/uppopallo/blinka-env/bin/python /home/uppopallo/pelikello.py
+
+[Install]
+WantedBy=multi-user.target

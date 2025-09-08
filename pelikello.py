@@ -17,8 +17,7 @@ import busio
 import adafruit_ssd1306
 import RPi.GPIO as GPIO
 from PIL import Image, ImageDraw
-
-
+from soundprocessing import calculate_volumes
 # ----------------------------
 # Hardware Setup
 # ----------------------------
@@ -123,23 +122,6 @@ eq_draw = ImageDraw.Draw(eq_image)
 # ----------------------------
 # Helper Functions
 # ----------------------------
-def calculate_volumes(bar_values):
-    """Convert FFT magnitudes into normalized volumes depending on mode."""
-    if eq_mode == "normalized":
-        max_value = np.max(bar_values)
-        max_value = 1.0 if max_value == 0 or np.isnan(max_value) else max_value
-        return [min(v * sensitivity / 20 / max_value, 1.0) for v in bar_values]
-
-    elif eq_mode == "raw":
-        return [min(v * sensitivity, 1.0) for v in bar_values]
-
-    elif eq_mode == "logarithmic":
-        return [
-            min(np.log10(v * sensitivity + 1) / np.log10(sensitivity + 1), 1.0)
-            for v in bar_values
-        ]
-
-    return [0] * len(bar_values)
 
 
 def draw_equalizer(volumes):
@@ -219,6 +201,44 @@ def draw_pelikello():
 
     time.sleep(0.05)
 
+# Game clock settings
+COUNTDOWN_DURATION = 15 * 60  # 15 minutes
+clock_start_time = None
+clock_running = False
+elapsed_paused_time = 0
+pause_start_time = 0
+
+def start_clock():
+    global clock_start_time, clock_running
+    if clock_start_time is None:
+        clock_start_time = time.time()
+    else:
+        global elapsed_paused_time, pause_start_time
+        elapsed_paused_time += time.time() - pause_start_time
+    clock_running = True
+
+def pause_clock():
+    global clock_running, pause_start_time
+    clock_running = False
+    pause_start_time = time.time()
+
+def get_remaining_time():
+    """Return remaining seconds in the countdown."""
+    if clock_start_time is None:
+        elapsed = 0
+    else:
+        if clock_running:
+            elapsed = time.time() - clock_start_time - elapsed_paused_time
+        else:
+            elapsed = pause_start_time - clock_start_time - elapsed_paused_time
+    remaining = max(0, COUNTDOWN_DURATION - elapsed)
+    return int(remaining)
+
+def get_time_text():
+    """Return the remaining time as HH:MM or MM:SS."""
+    remaining = get_remaining_time()
+    minutes, seconds = divmod(remaining, 60)
+    return f"{minutes:02d}:{seconds:02d}"
 
 def draw_settings_menu():
     """Render settings menu with current values."""
@@ -259,22 +279,33 @@ def draw_settings_menu():
 
 
 def audio_callback(indata, frames, time_info, status):
-    """Process audio stream and detect piip events."""
+    """Process audio stream and detect piip events, safely handling empty input."""
+    import numpy as np
+    import time
+
     global volumes, show_piip, last_piip_time, piip_candidate_start
 
-    samples = indata[:, 0]
+    # Ensure indata exists, otherwise use zeros
+    if indata is None or len(indata) == 0:
+        samples = np.zeros(frames)
+    else:
+        samples = indata[:, 0]
+
+    # FFT processing
     fft = np.abs(np.fft.rfft(samples, n=FFT_SIZE))
     freqs = np.fft.rfftfreq(FFT_SIZE, 1 / SAMPLE_RATE)
 
     # Divide spectrum into bars
+    bar_values = []
     freq_edges = np.linspace(lower_freq_limit, upper_freq_limit, num_bars + 1)
-    bar_values = [
-        np.mean(fft[(freqs >= freq_edges[i]) & (freqs < freq_edges[i + 1])])
-        if np.any((freqs >= freq_edges[i]) & (freqs < freq_edges[i + 1]))
-        else 0.0
-        for i in range(num_bars)
-    ]
-    volumes[:] = calculate_volumes(bar_values)
+    for i in range(num_bars):
+        mask = (freqs >= freq_edges[i]) & (freqs < freq_edges[i + 1])
+        if np.any(mask):
+            bar_values.append(np.mean(fft[mask]))
+        else:
+            bar_values.append(0.0)
+
+    volumes[:] = calculate_volumes(bar_values, eq_mode, sensitivity)
 
     # Monitor piip frequency range
     freq_per_bar = (upper_freq_limit - lower_freq_limit) / num_bars

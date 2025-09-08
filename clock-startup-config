@@ -1,0 +1,16 @@
+[Unit]
+Description=Pi Clock on Boot
+After=graphical.target
+Requires=graphical.target
+
+[Service]
+Type=simple
+User=uppopallo
+ExecStart=/usr/bin/python3 /home/uppopallo/clock.py
+Environment=DISPLAY=:0
+Environment=XAUTHORITY=/home/uppopallo/.Xauthority
+WorkingDirectory=/home/uppopallo
+Restart=on-failure
+
+[Install]
+WantedBy=graphical.target
